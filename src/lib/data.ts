@@ -1,7 +1,5 @@
 // src/lib/data.ts
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from './prisma';
 
 export async function getExams() {
   try {
@@ -18,27 +16,47 @@ export async function getExams() {
   }
 }
 
-export async function getExamById(examId: string) {
-  try {
-    const exam = await prisma.exam.findUnique({
-      where: { id: examId },
-      select: {
-        id: true,
-        title: true,
-        questions: {
-          select: {
-            id: true,
-            text: true,
-            options: true, // We only send the options, not the answer
-          },
+export async function getExamById(examId: string, userId?: string | null) {
+  const exam = await prisma.exam.findUnique({
+    where: { id: examId },
+    select: {
+      id: true,
+      title: true,
+      categoryId: true,
+      questions: {
+        select: {
+          id: true,
+          text: true,
+          options: true,
+          correctAnswer: true,
+        },
+        orderBy: {
+          id: 'asc',
+        },
+      },
+    },
+  });
+
+  if (!exam) {
+    return null;
+  }
+
+  let hasAccess = false;
+  if (userId) {
+    const entitlement = await prisma.entitlement.findUnique({
+      where: {
+        userId_categoryId: {
+          userId: userId,
+          categoryId: exam.categoryId,
         },
       },
     });
-    return exam;
-  } catch (error) {
-    console.error('Database Error:', error);
-    throw new Error('Failed to fetch exam.');
+    hasAccess = !!entitlement;
   }
+
+  // ✅ FIX: We no longer slice the questions here.
+  // We return the full exam and the access status.
+  return { ...exam, hasAccess };
 }
 
 export async function getUserSubmissions(userId: string) {
@@ -52,11 +70,17 @@ export async function getUserSubmissions(userId: string) {
         exam: {
           select: {
             title: true,
+            // ✅ ADD THIS RELATION to fetch the category name
+            category: {
+              select: {
+                name: true,
+              },
+            },
           },
         },
       },
       orderBy: {
-        createdAt: 'desc', // Show the most recent attempts first
+        createdAt: 'desc',
       },
     });
     return submissions;
@@ -125,5 +149,33 @@ export async function getAllExamsWithCategory() {
   } catch (error) {
     console.error('Database Error:', error);
     throw new Error('Failed to fetch exams.');
+  }
+}
+
+export async function getEntitledCategories(userId: string) {
+  try {
+    const entitlements = await prisma.entitlement.findMany({
+      where: { userId: userId },
+      include: {
+        category: {
+          include: {
+            exams: {
+              select: {
+                id: true,
+                title: true,
+              },
+              orderBy: {
+                title: 'asc',
+              },
+            },
+          },
+        },
+      },
+    });
+    // Return just the category data from the entitlements
+    return entitlements.map(ent => ent.category);
+  } catch (error) {
+    console.error('Database Error:', error);
+    throw new Error('Failed to fetch user entitlements.');
   }
 }

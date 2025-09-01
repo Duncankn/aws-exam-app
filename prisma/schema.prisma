@@ -53,6 +53,7 @@ model Question {
   options         Json
   correctAnswer   Json
   rationale       String
+  domain          String 
   exam            Exam     @relation(fields: [examId], references: [id])
   examId          String
   userAnswers     Answer[]

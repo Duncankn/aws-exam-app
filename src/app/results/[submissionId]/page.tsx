@@ -1,5 +1,5 @@
 // src/app/results/[submissionId]/page.tsx
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
@@ -8,34 +8,26 @@ import Link from 'next/link';
 import { CheckCircle, XCircle, BookOpen, RefreshCw, LayoutDashboard } from 'lucide-react';
 import ResultsChart from '@/components/ResultsChart';
 
-const prisma = new PrismaClient();
-
-interface ResultsPageProps {
-  params: {
-    submissionId: string;
-  };
-}
-
 async function getSubmissionDetails(submissionId: string, userId: string) {
-  const submission = await prisma.submission.findUnique({
-    where: { id: submissionId },
-    include: {
-      exam: {
-        include: {
-          questions: true,
+    const submission = await prisma.submission.findUnique({
+      where: { id: submissionId },
+      include: {
+        exam: {
+          include: {
+            questions: true,
+          },
         },
+        answers: true,
       },
-      answers: true,
-    },
-  });
-
-  if (!submission || submission.userId !== userId) {
-    return null;
+    });
+  
+    if (!submission || submission.userId !== userId) {
+      return null;
+    }
+    return submission;
   }
-  return submission;
-}
 
-export default async function ResultsPage({ params }: ResultsPageProps) {
+export default async function ResultsPage({ params }: { params: { submissionId: string } }) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     redirect('/api/auth/signin');
@@ -48,10 +40,25 @@ export default async function ResultsPage({ params }: ResultsPageProps) {
   }
 
   const answersByQuestionId = _.keyBy(submission.answers, 'questionId');
+  
+  const domainScores = _.chain(submission.exam.questions)
+    .groupBy('domain')
+    .map((questionsInDomain, domainName) => {
+      const correctCount = _.sumBy(questionsInDomain, q => 
+        answersByQuestionId[q.id]?.isCorrect ? 1 : 0
+      );
+      const totalCount = questionsInDomain.length;
+      return {
+        name: domainName,
+        score: (correctCount / totalCount) * 100,
+      };
+    })
+    .value();
+
   const totalQuestions = submission.exam.questions.length;
   const correctAnswers = submission.answers.filter(a => a.isCorrect).length;
   const incorrectAnswers = totalQuestions - correctAnswers;
-  const isPass = submission.score >= 70; // Assuming 70% is the passing score
+  const isPass = submission.score >= 70;
 
   return (
     <main className="bg-gray-50 min-h-screen">
@@ -60,7 +67,6 @@ export default async function ResultsPage({ params }: ResultsPageProps) {
           <h1 className="text-4xl font-extrabold text-gray-900 mb-2">Exam Results</h1>
           <p className="text-lg text-gray-600 mb-8">{submission.exam.title}</p>
           
-          {/* Results Summary */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-center mb-10">
             <div className={`p-6 rounded-lg ${isPass ? 'bg-green-100' : 'bg-red-100'}`}>
               <h3 className="text-sm font-semibold text-gray-500 uppercase">Result</h3>
@@ -79,14 +85,11 @@ export default async function ResultsPage({ params }: ResultsPageProps) {
             </div>
           </div>
 
-          {/* Performance Breakdown Chart */}
           <div className="mb-10">
-            <h2 className="text-2xl font-bold text-gray-800 mb-4">Performance Breakdown</h2>
-            <ResultsChart />
-            <p className="text-xs text-gray-500 mt-2">*Note: This is placeholder data. Domain-specific scoring will be implemented in a future update.</p>
+            <h2 className="text-2xl font-bold text-gray-800 mb-4">Performance Breakdown by Domain</h2>
+            <ResultsChart data={domainScores} />
           </div>
           
-          {/* Action Buttons */}
           <div className="flex flex-wrap justify-center gap-4 mb-10 border-t pt-8">
             <Link href={`#review`} className="flex items-center bg-gray-800 text-white px-6 py-3 rounded-lg font-semibold hover:bg-gray-900 transition">
               <BookOpen className="w-5 h-5 mr-2"/> Review Answers
@@ -99,7 +102,6 @@ export default async function ResultsPage({ params }: ResultsPageProps) {
             </Link>
           </div>
 
-          {/* Detailed Answer Review */}
           <div id="review">
             <h2 className="text-2xl font-bold text-gray-800 mb-6">Detailed Answer Review</h2>
             <div className="flex flex-col gap-6">
