@@ -1,0 +1,7 @@
+// prisma/tsconfig.seed.json
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS"
+  }
+}
